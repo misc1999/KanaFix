@@ -28,11 +28,16 @@ jobs:
           "$hash  kanafix.exe" | Out-File -Encoding ascii out/SHA256SUMS.txt
           Write-Host "SHA256: $hash"
 
+      - name: collect third-party notices
+        shell: pwsh
+        run: ./scripts/third-party-notices.ps1 -OutFile out/THIRD-PARTY-NOTICES.md
+
       - name: publish release
         uses: softprops/action-gh-release@v3
         with:
           files: |
             out/kanafix.exe
             out/SHA256SUMS.txt
+            out/THIRD-PARTY-NOTICES.md
           fail_on_unmatched_files: true
           generate_release_notes: true

@@ -28,6 +28,11 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: test
         run: cargo test --all
+      - name: third-party notices
+        shell: pwsh
+        run: |
+          ./scripts/third-party-notices.ps1 -OutFile target/THIRD-PARTY-NOTICES.md
+          Get-Content target/THIRD-PARTY-NOTICES.md -TotalCount 45
 
   audit:
     name: audit

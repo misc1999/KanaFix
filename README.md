@@ -96,3 +96,5 @@ exe 単体で動作します。設定ファイルは初回起動時に生成さ�
 ## ライセンス
 
 [MIT](LICENSE)
+
+`kanafix.exe` に組み込まれる依存クレートのライセンス表記は、[Releases](https://github.com/misc1999/KanaFix/releases) の各版に `THIRD-PARTY-NOTICES.md` として添付しています。
