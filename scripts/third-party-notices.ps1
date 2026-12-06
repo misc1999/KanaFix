@@ -12,13 +12,13 @@ $Target = 'x86_64-pc-windows-msvc'
 # ライセンス表記として拾うファイル名。
 $LicenseFilePattern = '^(licen[sc]e|copying|notice|unlicense)'
 
-# 開発時だけの依存を除き、ルートから辿れるパッケージの ID を集める。
+# 開発時だけの依存を除き、ワークスペースのパッケージから辿れる依存の ID を集める。
 function Get-ShippedPackageIds($Metadata) {
     $nodes = @{}
     foreach ($node in $Metadata.resolve.nodes) { $nodes[$node.id] = $node }
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $stack = [System.Collections.Generic.Stack[string]]::new()
-    $stack.Push($Metadata.resolve.root)
+    foreach ($member in $Metadata.workspace_members) { $stack.Push($member) }
     while ($stack.Count -gt 0) {
         $id = $stack.Pop()
         if (-not $seen.Add($id)) { continue }
@@ -26,8 +26,8 @@ function Get-ShippedPackageIds($Metadata) {
             if ($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }) { $stack.Push($dep.pkg) }
         }
     }
-    $seen.Remove($Metadata.resolve.root) | Out-Null
-    return $seen
+    foreach ($member in $Metadata.workspace_members) { $seen.Remove($member) | Out-Null }
+    return , $seen
 }
 
 # パッケージに同梱されたライセンスファイルを名前順に返す。1 つも無ければ失敗する。
