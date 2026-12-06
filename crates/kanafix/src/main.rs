@@ -7,8 +7,11 @@
 mod config;
 mod foreground;
 mod hook;
+mod ime;
 mod inject;
 mod keys;
+mod log;
+mod shutdown;
 
 use std::time::Duration;
 
@@ -19,13 +22,19 @@ fn main() -> anyhow::Result<()> {
     let apps_display = apps.join(", ");
     foreground::set_target_apps(apps);
 
-    inject::start_worker(Duration::from_millis(pace_ms));
+    if let Err(error) = shutdown::install() {
+        log::warn(format_args!("{error:#}"));
+    }
+    let worker = inject::start_worker(Duration::from_millis(pace_ms));
 
-    eprintln!(
+    log::warn(format_args!(
         "kanafix 起動 (pid={}, pace={pace_ms}ms)。対象: [{apps_display}]。\n\
          設定は kanafix.toml で変更。Ctrl+C で終了。",
         std::process::id()
-    );
+    ));
 
-    hook::run()
+    let hooked = hook::run();
+    worker.stop();
+    shutdown::mark_finished();
+    hooked
 }

@@ -3,8 +3,7 @@
 //! プロセス解決はフォーカス変更時のみ行い、同じウィンドウが前面の間は
 //! 前回結果を再利用する。
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use windows::core::PWSTR;
 use windows::Win32::Foundation::CloseHandle;
@@ -13,8 +12,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-/// プロセスパス取得バッファの長さ（UTF-16 単位）。
-const PATH_BUF_LEN: usize = 260;
+/// プロセスパス取得バッファの長さ（UTF-16 単位）。Windows のパスの上限。
+const PATH_BUF_LEN: usize = 32768;
 
 fn target_apps() -> &'static OnceLock<Vec<String>> {
     static APPS: OnceLock<Vec<String>> = OnceLock::new();
@@ -44,7 +43,7 @@ fn process_name(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    let mut buf = [0u16; PATH_BUF_LEN];
+    let mut buf = vec![0u16; PATH_BUF_LEN];
     let mut size = buf.len() as u32;
     // SAFETY: 有効な PID に対する OpenProcess は有効なハンドルかエラーを返す。
     // QueryFullProcessImageNameW は最大 `size` 個の UTF-16 を `buf` に書き込み、
@@ -64,33 +63,51 @@ fn process_name(pid: u32) -> Option<String> {
     Some(basename_lower(&full))
 }
 
-/// 前面プロセスが補正対象一覧に含まれるか。
-pub(crate) fn foreground_is_target() -> bool {
-    static LAST_HWND: AtomicIsize = AtomicIsize::new(0);
-    static LAST_RESULT: AtomicBool = AtomicBool::new(false);
+/// 直前に判定した前面ウィンドウと、その結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Judgement {
+    window: isize,
+    pid: u32,
+    is_target: bool,
+}
 
-    // SAFETY: GetForegroundWindow は引数にポインタを取らず常に呼び出す。
+impl Judgement {
+    /// 同じプロセスの同じウィンドウについての判定か。
+    fn covers(&self, window: isize, pid: u32) -> bool {
+        self.window == window && self.pid == pid
+    }
+}
+
+/// 前面プロセスが補正対象一覧に含まれるなら、その前面ウィンドウのハンドル値を返す。
+pub(crate) fn target_foreground_window() -> Option<isize> {
+    static LAST: Mutex<Option<Judgement>> = Mutex::new(None);
+
+    // SAFETY: GetForegroundWindow は引数にポインタを取らず常に呼び出せる。
     let hwnd = unsafe { GetForegroundWindow() };
-    let key = hwnd.0 as isize;
-    if key == 0 {
-        return false;
+    let window = hwnd.0 as isize;
+    if window == 0 {
+        return None;
     }
-    if LAST_HWND.load(Ordering::Relaxed) == key {
-        return LAST_RESULT.load(Ordering::Relaxed);
-    }
-
     let mut pid = 0u32;
     // SAFETY: `hwnd` は現在の前面ウィンドウ、`pid` は有効なローカル out 引数。
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    let name = process_name(pid).unwrap_or_default();
-    let result = target_apps()
-        .get()
-        .map(|apps| is_target_app(apps, &name))
-        .unwrap_or(false);
 
-    LAST_HWND.store(key, Ordering::Relaxed);
-    LAST_RESULT.store(result, Ordering::Relaxed);
-    result
+    let last = *LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(judgement) = last.filter(|judgement| judgement.covers(window, pid)) {
+        return judgement.is_target.then_some(window);
+    }
+
+    let judgement = process_name(pid).map(|name| Judgement {
+        window,
+        pid,
+        is_target: target_apps()
+            .get()
+            .is_some_and(|apps| is_target_app(apps, &name)),
+    });
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = judgement;
+    judgement
+        .filter(|judgement| judgement.is_target)
+        .map(|_| window)
 }
 
 #[cfg(test)]
@@ -113,6 +130,31 @@ mod tests {
     #[test]
     fn basename_lower_handles_bare_name() {
         assert_eq!(basename_lower("App.exe"), "app.exe");
+    }
+
+    #[test]
+    fn judgement_covers_only_the_same_window_of_the_same_process() {
+        let judgement = Judgement {
+            window: 0x10,
+            pid: 7,
+            is_target: true,
+        };
+
+        assert!(judgement.covers(0x10, 7));
+        assert!(!judgement.covers(0x10, 8));
+        assert!(!judgement.covers(0x11, 7));
+    }
+
+    #[test]
+    fn process_name_of_this_test_is_resolved_in_lowercase() {
+        let name = process_name(std::process::id()).unwrap();
+
+        assert!(name.starts_with("kanafix") && name.ends_with(".exe"));
+    }
+
+    #[test]
+    fn process_name_is_none_for_pid_zero() {
+        assert_eq!(process_name(0), None);
     }
 
     #[test]
