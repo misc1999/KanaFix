@@ -12,9 +12,11 @@ jobs:
     name: build and release
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: build
         run: cargo build --release --locked --package kanafix
@@ -33,7 +35,7 @@ jobs:
         run: ./scripts/third-party-notices.ps1 -OutFile out/THIRD-PARTY-NOTICES.md
 
       - name: publish release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             out/kanafix.exe
